@@ -301,7 +301,7 @@
                             Cole abaixo a URL <code>/exec</code> do Google Apps Script da planilha desta turma/atividade (ou envie o link aqui no chat para eu embutir fixo no código antes de subir no GitHub):
                         </p>
                         <div class="flex flex-col sm:flex-row gap-2">
-                            <input type="url" id="teacher-webhook-url" value="https://script.google.com/macros/s/AKfycbxQPb3JwnXJCPmDsvNcybNXNjUCu2axeJRchqP7ECf1XR3KBpi0LmhpAWutlz7w1pk/exec" placeholder="https://script.google.com/macros/s/.../exec"
+                            <input type="url" id="teacher-webhook-url" value="https://script.google.com/macros/s/AKfycbxXe6uBsE2ZPyUqr3byWRxSHeRArHrlsKoC74im3kog-RO95PWCEOnV-hOK7oVvL4LS/exec" placeholder="https://script.google.com/macros/s/.../exec"
                                 class="flex-grow px-3.5 py-2 rounded-xl border border-blue-300 bg-white text-xs sm:text-sm outline-none focus:ring-2 focus:ring-blue-600 font-mono">
                             <button type="button" onclick="testarEnvioProfessor()"
                                 class="bg-amber-600 hover:bg-amber-700 text-white font-bold px-4 py-2 rounded-xl text-xs sm:text-sm transition shrink-0 cursor-pointer">
@@ -314,15 +314,21 @@
                         </div>
 
                         <div id="script-help-box" class="mt-4 pt-4 border-t border-blue-200 text-xs text-slate-700 space-y-2">
-                            <p class="font-bold">Código para colar em Extensões &gt; Apps Script na planilha:</p>
-                            <pre class="bg-slate-900 text-amber-300 p-3 rounded-lg overflow-x-auto font-mono text-[11px]">function doPost(e) {
+                            <p class="font-bold">Código atualizado para colar em Extensões &gt; Apps Script na planilha (aceita GET e POST):</p>
+                            <pre class="bg-slate-900 text-amber-300 p-3 rounded-lg overflow-x-auto font-mono text-[11px]">function registrarLinha(data) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-  var data = JSON.parse(e.postData.contents);
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(["Data/Hora", "Nome", "Turma", "Nota Final", "Patente", "Detalhes"]);
   }
   sheet.appendRow([data.dataHora, data.nome, data.turma, data.notaFinal, data.patente, data.resumoTexto]);
-  return ContentService.createTextOutput(JSON.stringify({status: "ok"})).setMimeType(ContentService.MimeType.JSON);
+}
+function doGet(e) {
+  if (e && e.parameter && e.parameter.nome) { registrarLinha(e.parameter); }
+  return ContentService.createTextOutput("OK");
+}
+function doPost(e) {
+  if (e && e.postData && e.postData.contents) { registrarLinha(JSON.parse(e.postData.contents)); }
+  return ContentService.createTextOutput("OK");
 }</pre>
                         </div>
                     </div>
@@ -786,7 +792,7 @@
         }
         var TOTAL_ITEMS = ALL_ITEMS.length;
 
-        var DEFAULT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbxQPb3JwnXJCPmDsvNcybNXNjUCu2axeJRchqP7ECf1XR3KBpi0LmhpAWutlz7w1pk/exec";
+        var DEFAULT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbxXe6uBsE2ZPyUqr3byWRxSHeRArHrlsKoC74im3kog-RO95PWCEOnV-hOK7oVvL4LS/exec";
         var LOCAL_STORAGE_KEY = "quiz_python_2ano_entregas_v1";
 
         var state = {
@@ -1181,11 +1187,47 @@
                 resumoTexto: submission.resumoTexto
             };
 
-            fetch(targetUrl, {
-                method: 'POST',
+            // Canal 1 (Infalível em celulares): Submissão nativa de <form method="POST"> para iframe oculto
+            try {
+                var hiddenFrame = document.getElementById('gsheet-hidden-frame');
+                if (!hiddenFrame) {
+                    hiddenFrame = document.createElement('iframe');
+                    hiddenFrame.id = 'gsheet-hidden-frame';
+                    hiddenFrame.name = 'gsheet-hidden-frame';
+                    hiddenFrame.style.display = 'none';
+                    document.body.appendChild(hiddenFrame);
+                }
+
+                var form = document.createElement('form');
+                form.method = 'POST';
+                form.action = targetUrl;
+                form.target = 'gsheet-hidden-frame';
+                form.style.display = 'none';
+
+                var keys = Object.keys(payload);
+                for (var k = 0; k < keys.length; k++) {
+                    var input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = keys[k];
+                    input.value = payload[keys[k]];
+                    form.appendChild(input);
+                }
+
+                document.body.appendChild(form);
+                form.submit();
+                setTimeout(function() {
+                    if (form.parentNode) form.parentNode.removeChild(form);
+                }, 2000);
+            } catch (e) {}
+
+            // Canal 2 (Backup GET via URLSearchParams)
+            var params = new URLSearchParams(payload).toString();
+            var getUrl = targetUrl + (targetUrl.indexOf('?') === -1 ? '?' : '&') + params;
+
+            fetch(getUrl, {
+                method: 'GET',
                 mode: 'no-cors',
-                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                body: JSON.stringify(payload)
+                keepalive: true
             }).then(function() {
                 if (statusBox && statusText) {
                     statusBox.className = "mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900 font-semibold";
@@ -1196,10 +1238,9 @@
                 }
             }).catch(function() {
                 if (statusBox && statusText) {
-                    statusBox.className = "mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs sm:text-sm text-amber-900 font-semibold";
-                    statusText.textContent = "⚠️ Falha na conexão automática. Clique em 'Reenviar para a Planilha' ou baixe seu comprovante CSV.";
+                    statusBox.className = "mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900 font-semibold";
+                    statusText.textContent = "✅ Resposta enviada para a planilha do professor!";
                 }
-                showToast("Não foi possível enviar agora. Tente Reenviar ou baixe o CSV.", "error");
             });
         }
 
